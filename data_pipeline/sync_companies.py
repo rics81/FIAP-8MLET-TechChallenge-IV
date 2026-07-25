@@ -1,11 +1,9 @@
 import logging
-from scrap_tickers import scrape_all_pages
+from data_pipeline.scrap_tickers import scrape_all_pages
 from data_pipeline.supabase_client import get_client
+from data_pipeline.config import INVESTIDOR10_URL
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-
-INVESTIDOR10_URL = "https://investidor10.com.br/acoes/"
-
 
 def sync_companies(base_url: str = INVESTIDOR10_URL):
     client = get_client()
@@ -15,10 +13,8 @@ def sync_companies(base_url: str = INVESTIDOR10_URL):
         logging.error("No tickers scraped. Aborting sync to avoid deactivating everything.")
         return
 
-    # keep raw B3 tickers as-is — no .SA suffix stored
     scraped_by_ticker = {
-        item["ticker"].strip().upper(): item["name"]
-        for item in scraped
+        item["ticker"].strip().upper(): item["name"] for item in scraped
     }
     scraped_tickers = set(scraped_by_ticker.keys())
     logging.info(f"Scraped {len(scraped_tickers)} unique tickers from investidor10.")

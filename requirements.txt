@@ -1,0 +1,8 @@
+yfinance
+supabase
+pandas
+python-dotenv
+python-dateutil
+ta
+requests
+beautifulsoup4
