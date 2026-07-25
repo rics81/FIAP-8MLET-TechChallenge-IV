@@ -6,3 +6,6 @@ python-dateutil
 ta
 requests
 beautifulsoup4
+scikit-learn
+tensorflow
+matplotlib
