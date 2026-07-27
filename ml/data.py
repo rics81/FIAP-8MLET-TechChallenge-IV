@@ -7,12 +7,11 @@ from data_pipeline.supabase_client import get_client
 COMPANY_ID = 145
 
 FEATURE_COLUMNS = [
-    "open", "high", "low", "close", "adj_close", "volume",
+    "open", "high", "low", "close", "adj_close",
     "rsi_14", "mfi_14",
     "ema_9", "ema_21", "ema_200",
     "macd_line", "macd_signal", "macd_hist",
-    "bb_upper", "bb_middle", "bb_lower", "atr_14",
-    "obv",
+    "bb_upper", "bb_middle", "bb_lower", "atr_14"
 ]
 TARGET_COLUMNS = ["high", "low"]
 LOOKBACK = 20   # trading days of history per window
@@ -20,16 +19,22 @@ HORIZON = 3     # predict D+3
 
 
 # ---- Step 1: load raw data ----
-def load_company_data(company_id: int = COMPANY_ID) -> pd.DataFrame:
-    """Pull all stock_prices rows for a company, sorted by date ascending."""
+def load_company_data(company_id: int = COMPANY_ID, limit: int | None = None) -> pd.DataFrame:
+    """Pull stock_prices rows for a company, sorted by date ascending.
+
+    limit: if set, fetch only the most recent `limit` rows instead of the full history.
+    """
     client = get_client()
-    rows = (
+    query = (
         client.table("stock_prices")
         .select("date, " + ", ".join(FEATURE_COLUMNS))
         .eq("company_id", company_id)
-        .order("date", desc=False)
-        .execute()
-    ).data
+    )
+    if limit is not None:
+        rows = query.order("date", desc=True).limit(limit).execute().data
+        rows = list(reversed(rows))
+    else:
+        rows = query.order("date", desc=False).execute().data
 
     df = pd.DataFrame(rows)
     df["date"] = pd.to_datetime(df["date"])

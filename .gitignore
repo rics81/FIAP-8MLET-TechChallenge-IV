@@ -7,3 +7,5 @@ __pycache__/
 model/saved_models/*.keras
 model/saved_models/*.h5
 .vscode/
+*.png
+model/*
