@@ -4,6 +4,8 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from tensorflow.keras.models import load_model
 
+from pandas.tseries.offsets import BDay
+
 from ml.data import (
     load_company_data, clean_data, create_windows,
     FEATURE_COLUMNS, TARGET_COLUMNS, LOOKBACK, HORIZON
@@ -39,16 +41,9 @@ def get_window_target_dates(df, lookback: int, horizon: int) -> list:
     last_start = len(df) - lookback - horizon
     for start in range(0, last_start + 1):
         end = start + lookback
-        target_idx = end - 1 + horizon
-        dates.append(df.index[target_idx])
+        dates.append(df.index[end - 1 + horizon])
     return dates
 
-
-def build_future_windows(features: np.ndarray, lookback: int, horizon: int) -> np.ndarray:
-    """Windows whose target lands beyond the last available row, i.e. genuine future forecasts."""
-    n = len(features)
-    first_end = n - horizon + 1
-    return np.array([features[end - lookback:end] for end in range(first_end, first_end + horizon)])
 
 if __name__ == "__main__":
     # ---- load the saved model and scaler, rebuild just the most recent window(s) ----
@@ -62,8 +57,22 @@ if __name__ == "__main__":
     target_idx = [FEATURE_COLUMNS.index(c) for c in TARGET_COLUMNS]
     X_test, y_test = create_windows(test_scaled, test_scaled[:, target_idx])
 
-    # get predictions on the test set (returns [reconstruction, prediction])
-    _, y_pred_scaled = joint_model.predict(X_test)
+    # X_all (horizon=0) is a superset of X_test: a window's content only depends on
+    # (start, lookback), never on horizon, so X_all's first len(X_test) windows are
+    # exactly X_test, followed by the HORIZON trailing windows the horizon=HORIZON
+    # call above drops (no real target exists for them yet - that's our forecast).
+    X_all, _ = create_windows(test_scaled, test_scaled[:, target_idx], horizon=0)
+    X_forecast = X_all[-HORIZON:]
+
+    # single predict() call for both, returns [reconstruction, prediction]
+    _, y_pred_scaled_all = joint_model.predict(X_all)
+    y_pred_scaled = y_pred_scaled_all[:len(X_test)]
+    y_forecast_scaled = y_pred_scaled_all[-HORIZON:]
+
+    y_forecast_real = inverse_transform_columns(y_forecast_scaled, scaler, FEATURE_COLUMNS, TARGET_COLUMNS)
+
+    forecast_window_end_dates = test_df.index[-HORIZON:]
+    forecast_target_dates = [d + HORIZON * BDay() for d in forecast_window_end_dates]
 
     # inverse-transform predicted and real high/low
     y_pred_real = inverse_transform_columns(y_pred_scaled, scaler, FEATURE_COLUMNS, TARGET_COLUMNS)
@@ -90,18 +99,6 @@ if __name__ == "__main__":
     pred_rmse_real = pred_rmse_scaled / target_scale
     band_high, band_low = CONFIDENCE_Z * pred_rmse_real
 
-    # ---- forecast the next HORIZON trading days beyond the last available row (no ground truth yet) ----
-
-    X_future = build_future_windows(test_scaled, LOOKBACK, HORIZON)
-    _, y_future_pred_scaled = joint_model.predict(X_future)
-    y_future_pred_real = inverse_transform_columns(y_future_pred_scaled, scaler, FEATURE_COLUMNS, TARGET_COLUMNS)
-
-    last_date = test_df.index[-1]
-    future_dates = pd.bdate_range(last_date + pd.Timedelta(days=1), periods=HORIZON)
-    print(f"Forecast for {future_dates[0].date()} to {future_dates[-1].date()} (beyond last known day {last_date.date()}):")
-    for d, (hi, lo) in zip(future_dates, y_future_pred_real):
-        print(f"  {d.date()}: high={hi:.2f}  low={lo:.2f}")
-
     plt.figure(figsize=(14, 6))
     plt.plot(dates, y_test_real[:, 0], label="Real high", color="tab:green")
     plt.plot(dates, y_pred_real[:, 0], label="Predicted high", color="tab:green", linestyle="--")
@@ -115,21 +112,20 @@ if __name__ == "__main__":
     plt.fill_between(dates, y_pred_real[:, 1] - band_low, y_pred_real[:, 1] + band_low,
                     color="tab:red", alpha=0.15)
 
-    # connect the last predicted point to the future forecast so the dotted segment reads as a continuation
-    forecast_dates = [dates[-1]] + list(future_dates)
-    forecast_high = np.array([y_pred_real[-1, 0]] + list(y_future_pred_real[:, 0]))
-    forecast_low = np.array([y_pred_real[-1, 1]] + list(y_future_pred_real[:, 1]))
-    plt.plot(forecast_dates, forecast_high, label="Forecast high", color="tab:green", linestyle=":", marker="o")
-    plt.plot(forecast_dates, forecast_low, label="Forecast low", color="tab:red", linestyle=":", marker="o")
-    plt.fill_between(forecast_dates, forecast_high - band_high, forecast_high + band_high, color="tab:green", alpha=0.15)
-    plt.fill_between(forecast_dates, forecast_low - band_low, forecast_low + band_low, color="tab:red", alpha=0.15)
-    plt.axvline(last_date, color="gray", linestyle="--", alpha=0.5, label="Last known data")
+    # forecast points: no ground truth exists yet, so mark them distinctly (dotted + dots)
+    # instead of plotting on the same "Real"/"Predicted" lines.
+    plt.plot(forecast_target_dates, y_forecast_real[:, 0], color="tab:green",
+              linestyle=":", marker="o", label="Forecast high")
+    plt.plot(forecast_target_dates, y_forecast_real[:, 1], color="tab:red",
+              linestyle=":", marker="o", label="Forecast low")
+    plt.fill_between(forecast_target_dates, y_forecast_real[:, 0] - band_high, y_forecast_real[:, 0] + band_high,
+                    color="tab:green", alpha=0.15)
+    plt.fill_between(forecast_target_dates, y_forecast_real[:, 1] - band_low, y_forecast_real[:, 1] + band_low,
+                    color="tab:red", alpha=0.15)
 
-    plt.xlabel("Date")
-    plt.ylabel("Price (R$)")
-    plt.title("ITSA4 — Predicted vs Real High/Low (D+3), with Close for reference")
     plt.legend()
-    plt.xticks(rotation=45)
-    plt.tight_layout()
-    plt.savefig("ml/prediction_vs_real.png")
     plt.show()
+
+    print(f"Predicted high RMSE: {pred_rmse_real[0]:.2f}, low RMSE: {pred_rmse_real[1]:.2f}")
+    for d, (hi, lo) in zip(forecast_target_dates, y_forecast_real):
+        print(f"Forecast {d.date()}: high={hi:.2f}, low={lo:.2f}")
